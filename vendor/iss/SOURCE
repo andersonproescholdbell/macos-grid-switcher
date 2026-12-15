@@ -1,0 +1,2 @@
+Vendored from github.com/jurplel/InstantSpaceSwitcher @ 2b883a995d1c81fbc6d75704372a6a0b546bb1ff (MIT), Sources/ISS unmodified.
+SpaceGrid change: added iss_post_switch() at the end of ISS.c and declared it in include/ISS.h. Nothing else changed.
