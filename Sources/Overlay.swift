@@ -25,6 +25,7 @@ final class Overlay {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
+        panel.canHide = false // the app hides itself when you jump from the editor
         panel.contentView = hosting
     }
 
@@ -36,8 +37,8 @@ final class Overlay {
         if blocked != nil { withAnimation(.linear(duration: 0.3)) { model.shake += 1 } }
 
         let size = hosting.fittingSize
-        if let screen = NSScreen.main?.frame {
-            panel.setFrame(NSRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2, width: size.width, height: size.height), display: true)
+        if let area = NSScreen.main?.visibleFrame { // upper right, below the menu bar; the view has its own 10pt margin
+            panel.setFrame(NSRect(x: area.maxX - size.width, y: area.maxY - size.height, width: size.width, height: size.height), display: true)
         }
         panel.alphaValue = 1
         panel.orderFrontRegardless()

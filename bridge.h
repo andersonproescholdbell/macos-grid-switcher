@@ -6,7 +6,8 @@
 int CGSMainConnectionID(void);
 uint64_t CGSGetActiveSpace(int cid);
 CFArrayRef CGSCopyManagedDisplaySpaces(int cid, CFStringRef display) CF_RETURNS_RETAINED;
-CFArrayRef CGSCopySpacesForWindows(int cid, int mask, CFArrayRef windowIDs) CF_RETURNS_RETAINED;
+CFArrayRef CGSCopyWindowsWithOptionsAndTags(int cid, uint32_t owner, CFArrayRef spaces, uint32_t options, uint64_t *setTags, uint64_t *clearTags) CF_RETURNS_RETAINED;
+CFArrayRef CGSHWCaptureWindowList(int cid, uint32_t *windows, int count, uint32_t options) CF_RETURNS_RETAINED;
 
 // MultitouchSupport (private). Layout is 96 bytes, stable since 10.6.
 typedef struct { float x, y; } MTPoint;

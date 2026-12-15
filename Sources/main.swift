@@ -28,7 +28,8 @@ final class Controller: ObservableObject {
     private let tracker = SpaceTracker()
     private let gestures = GestureInterceptor()
     private let overlay = Overlay()
-    private var captureGeneration = 0
+    /// Closes the editor and gives focus back, before jumping from it.
+    var dismissEditor: () -> Void = {}
 
     var live: Set<String> { Set(spaces.map(\.uuid)) }
 
@@ -41,7 +42,7 @@ final class Controller: ObservableObject {
         gestures.onSwipe = { [unowned self] in move($0) }
 
         let ws = NSWorkspace.shared.notificationCenter
-        ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [unowned self] _ in spaceChanged() }
+        ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [unowned self] _ in refresh() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [unowned self] _ in
             refresh()
             updateMode()
@@ -55,7 +56,13 @@ final class Controller: ObservableObject {
             if gestures.start() { timer.invalidate(); updateMode() }
         }.fire()
 
-        spaceChanged()
+        refreshEditor()
+    }
+
+    /// Current Spaces and fresh previews, for when the editor opens.
+    func refreshEditor() {
+        refresh()
+        thumbs.refresh(spaces, windows: tracker.windows)
     }
 
     func refresh() {
@@ -80,25 +87,26 @@ final class Controller: ObservableObject {
 
     private func move(_ dir: Direction) {
         guard let i = currentCell() else { return }
-        let live = live
         if let j = layout.neighbor(of: i, dir, live: live), let target = spaces.first(where: { $0.uuid == layout.cells[j]?.uuid }) {
-            gestures.expectSynthetic(steps: tracker.jump(to: target))
-            currentUUID = target.uuid
-            overlay.show(layout: layout, live: live, current: j, blocked: nil)
+            go(to: target)
         } else {
             overlay.show(layout: layout, live: live, current: i, blocked: dir)
         }
     }
 
-    /// Refresh, then screenshot the Space once the switch has settled (skipped if you have moved on).
-    private func spaceChanged() {
-        refresh()
-        captureGeneration += 1
-        let gen = captureGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
-            guard gen == captureGeneration, !iss_is_mission_control_active(), !iss_is_expose_active(),
-                  let uuid = tracker.current?.uuid else { return }
-            Task { await thumbs.capture(uuid: uuid) { [self] in gen == self.captureGeneration && self.tracker.current?.uuid == uuid } }
+    /// Jump to a Space clicked in the editor, whether or not it's in the grid.
+    func jump(to space: Space) {
+        guard mode == .active else { return } // the banner says why
+        dismissEditor()
+        // Let the editor close and focus return first, so the app on the new Space gets the keyboard.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in go(to: space) }
+    }
+
+    private func go(to target: Space) {
+        gestures.expectSynthetic(steps: tracker.jump(to: target))
+        currentUUID = target.uuid
+        if let cell = layout.index(of: target.uuid) {
+            overlay.show(layout: layout, live: live, current: cell, blocked: nil)
         }
     }
 }
@@ -119,6 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = hosting
         // The developer check launches in the background, where a transient popover closes at once.
         popover.behavior = CommandLine.arguments.contains("--open-editor") ? .applicationDefined : .transient
+        controller.dismissEditor = { [unowned self] in
+            popover.close()
+            window?.orderOut(nil)
+            NSApp.hide(nil)
+        }
         controller.start()
         if CommandLine.arguments.contains("--open-editor") { // developer check
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showEditor() }
@@ -137,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !popover.isShown { togglePopover() }
             return
         }
-        controller.refresh()
+        controller.refreshEditor()
         if window == nil {
             let w = NSWindow(contentViewController: NSHostingController(rootView: EditorView(c: controller, thumbs: controller.thumbs)))
             w.title = "Space Grid"
@@ -155,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func togglePopover() {
         guard let button = statusItem.button else { return }
         if popover.isShown { popover.performClose(nil); return }
-        controller.refresh()
+        controller.refreshEditor()
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }

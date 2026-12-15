@@ -21,7 +21,7 @@ struct EditorView: View {
                 settings
             }
             .frame(width: width)
-            Text("Drag Spaces into cells. Empty cells are walls.")
+            Text("Click a Space to go there. Drag Spaces into cells; empty cells are walls.")
                 .foregroundStyle(.secondary)
             if let status { banner(status) }
 
@@ -53,10 +53,6 @@ struct EditorView: View {
                 uuids.forEach { c.layout.remove($0) }
                 return true
             }
-
-            Text("Thumbnails update each time you visit a Space.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(20)
         .fixedSize()
@@ -158,6 +154,10 @@ struct EditorView: View {
         }
         .frame(width: cardWidth)
         .contentShape(Rectangle())
+        .onTapGesture { c.jump(to: space) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { c.jump(to: space) }
     }
 
     private func placeholder(dashed: Bool, @ViewBuilder content: () -> some View) -> some View {
