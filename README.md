@@ -5,8 +5,8 @@ Space Grid is a macOS menu bar app that arranges your Spaces in a grid instead o
 ## How it works
 
 - **Grid editor:** click the menu bar icon and drag Space thumbnails into cells, or click a thumbnail to go straight to that Space. The grid can be up to 5x5. Cells you leave empty are walls: you can't swipe into them.
-- **Three-finger swipes** on a Space in the grid move you within the grid. Anywhere else, and whenever an external display is connected, macOS swipes work as usual.
-- **Fullscreen apps** count as Spaces. If one closes, its cell becomes a wall until that app goes fullscreen again.
+- **Three-finger swipes** on a Space in the grid move you within the grid. On a Space that isn't in the grid (the minimap says "Not in grid"), and whenever an external display is connected, macOS swipes work as usual.
+- **Fullscreen apps** count as Spaces. If one closes, its cell becomes a wall until that app goes fullscreen again. If it closed because you left fullscreen, the desktop that appears takes its cell meanwhile, and gives it back when the app returns to fullscreen.
 
 While you're on a grid Space, a three-finger swipe up moves you in the grid, so open Mission Control with its key or Ctrl+Up.
 

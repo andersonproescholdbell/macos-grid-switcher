@@ -28,6 +28,8 @@ final class Controller: ObservableObject {
     private let tracker = SpaceTracker()
     private let gestures = GestureInterceptor()
     private let overlay = Overlay()
+    private var retries = 0
+    private var closedAt: [String: Date] = [:] // fullscreen Spaces that just closed
     /// Closes the editor and gives focus back, before jumping from it.
     var dismissEditor: () -> Void = {}
 
@@ -42,7 +44,16 @@ final class Controller: ObservableObject {
         gestures.onSwipe = { [unowned self] in move($0) }
 
         let ws = NSWorkspace.shared.notificationCenter
-        ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [unowned self] _ in refresh() }
+        ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [unowned self] _ in
+            retries = 0
+            refresh()
+            overlay.refront()
+            // macOS can drop a closed fullscreen Space from its list a beat after the switch. If we landed off the grid,
+            // look again, so the desktop that replaced it can take its cell; then say so if it's still off the grid.
+            guard tracker.current.map({ layout.index(of: $0.uuid) == nil }) ?? true else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in refresh(announce: true) }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [unowned self] _ in
             refresh()
             updateMode()
@@ -65,13 +76,29 @@ final class Controller: ObservableObject {
         thumbs.refresh(spaces, windows: tracker.windows)
     }
 
-    func refresh() {
+    /// `announce`: after a Space change, say so when the new Space isn't in the grid (macOS swipes apply there).
+    func refresh(announce: Bool = false) {
+        let old = spaces
         tracker.refresh()
         spaces = tracker.spaces
+        let now = Date(), nowIDs = Set(spaces.map(\.uuid))
+        for s in old where s.fullscreen && !nowIDs.contains(s.uuid) { closedAt[s.uuid] = now }
+        let recent = { (d: [String: Date]) in Set(d.filter { now.timeIntervalSince($0.value) < 5 }.keys) }
         currentUUID = tracker.current?.uuid
         var l = layout
-        l.sync(with: spaces)
+        l.sync(with: spaces, recentlyClosed: recent(closedAt), current: tracker.current?.uuid)
         if l != layout { layout = l }
+        // A re-created fullscreen Space is matched to its old cell by app name, but its window may not be listed yet
+        // right after the switch. Look again shortly, so it gets its cell back without another Space change.
+        if spaces.contains(where: { $0.fullscreen && layout.index(of: $0.uuid) == nil }), retries < 20 {
+            retries += 1
+            NSLog("SpaceGrid retry %d: fullscreen labels %@", retries, "\(spaces.filter(\.fullscreen).map(\.label))")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in refresh(announce: announce) }
+            return
+        }
+        if announce, mode == .active, let cur = tracker.current, layout.index(of: cur.uuid) == nil {
+            overlay.show(layout: layout, live: live, current: nil, blocked: nil, note: "Not in grid")
+        }
     }
 
     private func updateMode() {
@@ -105,9 +132,8 @@ final class Controller: ObservableObject {
     private func go(to target: Space) {
         gestures.expectSynthetic(steps: tracker.jump(to: target))
         currentUUID = target.uuid
-        if let cell = layout.index(of: target.uuid) {
-            overlay.show(layout: layout, live: live, current: cell, blocked: nil)
-        }
+        let cell = layout.index(of: target.uuid)
+        overlay.show(layout: layout, live: live, current: cell, blocked: nil, note: cell == nil ? "Not in grid" : nil)
     }
 }
 

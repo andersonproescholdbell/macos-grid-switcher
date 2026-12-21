@@ -6,6 +6,9 @@ struct Space: Identifiable, Equatable {
     let fullscreen: Bool
     let label: String  // app name for fullscreen Spaces, "Desktop N" otherwise
     let detail: String // window title, or the apps on a desktop
+
+    /// Label of a fullscreen Space whose window isn't listed (yet).
+    static let unnamed = "Fullscreen"
 }
 
 /// A window that is showing on some Space (not minimized, hidden or closed).
@@ -54,7 +57,7 @@ final class SpaceTracker {
                 .filter { $0.layer == 0 && $0.frame.width > 200 && $0.frame.height > 150 }
                 .sorted { $0.area > $1.area }
             if (s["type"] as? Int) == 4 {
-                return Space(id: id, uuid: uuid, fullscreen: true, label: wins.first?.owner ?? "Fullscreen", detail: wins.first?.title ?? "")
+                return Space(id: id, uuid: uuid, fullscreen: true, label: wins.first?.owner ?? Space.unnamed, detail: wins.first?.title ?? "")
             }
             desktopNumber += 1
             var apps: [String] = []
