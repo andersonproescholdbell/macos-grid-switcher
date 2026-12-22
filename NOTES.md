@@ -39,13 +39,11 @@ A session of fixes after using Space Grid day to day. Most issues came from how 
 - **Fix:** Create the panel fresh for each showing and discard it when it fades (`Overlay.makePanel`).
 - **Check:** The user confirmed the minimap shows on every Space.
 
-## 6. Fullscreen title bar stuck open (not a Space Grid bug, still open)
+## 6. Fullscreen title bar stuck open (not a Space Grid bug)
 
-- **Symptom:** In fullscreen apps (Messages, VS Code) the title bar stays revealed over the app. It comes back even with the cursor still in the middle of the page.
-- **Ruled out:** Space Grid (it happens with the app quit), the macOS menu bar setting (it is at its default), Thaw, and DisplayLink Manager. Toggling fullscreen twice hides it only briefly.
-- **Suspect:** Razer's virtual input driver (`com.razer.appengine.virtual.driver`), which could report phantom pointer movement at the top edge.
-- **Done so far:** The Razer helper agent (`com.razer.gms`) was unloaded with `launchctl bootout`. It reloads at next login, or with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.razer.gms.plist`. The root service and the driver extension are still running, because they need sudo or a System Settings change.
-- **Next step:** Quit the root service, or disable the driver extension in System Settings > General > Login Items & Extensions > Driver Extensions, then check whether the bar still comes back.
+- **Symptom:** In some fullscreen apps the title bar stayed revealed over the app, even with the cursor still.
+- **Ruled out:** Space Grid (it happened with the app quit) and the macOS menu bar setting.
+- **Outcome:** It stopped after other background software was disabled and the Mac was restarted. Which of the two mattered was not confirmed. If it comes back with all other tools off, it is a macOS bug to report with Feedback Assistant.
 
 ## Debugging tips from this session
 
