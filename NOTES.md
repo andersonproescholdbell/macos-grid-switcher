@@ -51,3 +51,15 @@ A session of fixes after using Space Grid day to day. Most issues came from how 
 - The app's `NSLog` lines did not show in the unified log for the installed app, so debugging was by reading code and asking for screenshots. A debug line written to a file would be the next step.
 - `./build.sh` runs the self-test (`SpaceGrid --self-test`). It covers the cell-memory rules in `layoutSelfTest`.
 - Gestures, the minimap and fullscreen transitions need a real trackpad. They cannot be driven from a script.
+
+# Moving one app to another desktop (2026-12-25)
+
+- **What fails on macOS 27.2 (SIP on):** `CGSMoveWindowsToManagedSpace`, `SLSAddWindowsToSpaces` and the `SLSSpaceSetCompatID` workaround all do nothing for another app's window.
+- **What works:** hold the window's title bar with synthetic mouse events, press Ctrl+arrow, let go (`Mover.carry`). The instant synthetic swipe is ignored while the mouse is held.
+- **Stuck Control key:** posting the arrow with only the Control flag set left Control held for the whole session, so every click became a right-click. Control must be pressed and released as its own key.
+- **Window at the right screen edge didn't move:** macOS holds a window back for about 34 points when it's dragged sideways off the edge it touches, so a short sideways drag did nothing. `Mover.carry` drags down instead, until the window follows.
+- **Moves from a desktop you weren't on failed:** the swipe to that desktop came while macOS was still finishing the drop, and was ignored. `visit` in `Controller.move` retries.
+- **The editor stays open during a move:** `pinEditor` puts it on every Space, above other windows, and makes it ignore the mouse, because it often covers the title bar that has to be grabbed.
+- **The editor closed on the second move:** the "click elsewhere closes it" monitor left from the first move caught our own synthetic click. `pinEditor` removes it first.
+- **Known annoyance:** the desktop switches and pointer jumps show behind the editor. Idea, not built: hold a still picture of the screen behind the editor until the move is done.
+- **Check:** scripted runs moved System Settings between two adjacent desktops, in both directions, with the editor as a window and as a popover. Not tested: a fullscreen Space between the two desktops, apps with several windows, and browsers with tabs.

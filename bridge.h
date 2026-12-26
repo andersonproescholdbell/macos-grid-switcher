@@ -1,6 +1,9 @@
 #include "vendor/iss/include/ISS.h"
 #include "vendor/iss/event_serialize.h"
-#include <CoreFoundation/CoreFoundation.h>
+#include <ApplicationServices/ApplicationServices.h>
+
+// Accessibility (private): the window server id of an AX window.
+AXError _AXUIElementGetWindow(AXUIElementRef element, uint32_t *windowID);
 
 // SkyLight (private)
 int CGSMainConnectionID(void);

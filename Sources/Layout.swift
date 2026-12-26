@@ -39,11 +39,13 @@ struct Cell: Codable, Equatable {
     var holdFor: String?
 }
 
+/// The grid is always just big enough for what's in it: it grows when a Space is dropped past an edge, and empty edges go away.
 /// Which Space sits in which grid cell. An empty cell, or a cell whose Space no longer exists, is a wall.
 struct Layout: Codable, Equatable {
-    var rows = 3
-    var cols = 3
-    var cells: [Cell?] = Array(repeating: nil, count: 9)
+    static let maxSide = 5
+    var rows = 1
+    var cols = 1
+    var cells: [Cell?] = [nil]
 
     func index(of uuid: String) -> Int? { cells.firstIndex { $0?.uuid == uuid } }
 
@@ -56,24 +58,41 @@ struct Layout: Codable, Equatable {
         return j
     }
 
-    /// Moves a Space into cell `i`. Dragging cell to cell swaps; dropping from the tray sends the occupant back to the tray.
-    mutating func place(_ cell: Cell, at i: Int) {
+    /// Moves a Space to a row and column, which may be one past an edge: that adds a row or column there.
+    /// Dragging cell to cell swaps; dropping from the tray sends the occupant back to the tray.
+    mutating func place(_ cell: Cell, row: Int, col: Int) {
+        guard canPlace(row: row, col: col) else { return }
+        reframe(rows: min(row, 0)..<max(row + 1, rows), cols: min(col, 0)..<max(col + 1, cols))
+        let i = max(row, 0) * cols + max(col, 0)
         let displaced = cells[i]
         if let from = index(of: cell.uuid) { cells[from] = displaced }
         cells[i] = cell
+        trim()
+    }
+
+    func canPlace(row: Int, col: Int) -> Bool {
+        let fits = { (i: Int, n: Int) in (0..<n).contains(i) || ((i == -1 || i == n) && n < Self.maxSide) }
+        return fits(row, rows) && fits(col, cols)
     }
 
     mutating func remove(_ uuid: String) {
         if let i = index(of: uuid) { cells[i] = nil }
+        trim()
     }
 
-    /// Keeps each cell at the same row and column. Cells cut off by shrinking go back to the tray.
-    mutating func resize(rows newRows: Int, cols newCols: Int) {
-        var out = [Cell?](repeating: nil, count: newRows * newCols)
-        for (i, cell) in cells.enumerated() where i / cols < newRows && i % cols < newCols {
-            out[(i / cols) * newCols + i % cols] = cell
+    /// Drops empty rows and columns at the edges. Empty ones in the middle stay: they're walls.
+    mutating func trim() {
+        let used = cells.indices.filter { cells[$0] != nil }
+        let r = used.map { $0 / cols }, c = used.map { $0 % cols }
+        reframe(rows: (r.min() ?? 0)..<(r.max() ?? 0) + 1, cols: (c.min() ?? 0)..<(c.max() ?? 0) + 1)
+    }
+
+    /// Makes the grid cover these rows and columns of the current one; new cells are empty.
+    private mutating func reframe(rows newRows: Range<Int>, cols newCols: Range<Int>) {
+        cells = newRows.flatMap { r in
+            newCols.map { c in (0..<rows).contains(r) && (0..<cols).contains(c) ? cells[r * cols + c] : nil }
         }
-        (rows, cols, cells) = (newRows, newCols, out)
+        (rows, cols) = (newRows.count, newCols.count)
     }
 
     /// Keeps cells in step with the Spaces that exist:
@@ -100,7 +119,10 @@ struct Layout: Codable, Equatable {
     }
 
     static func load() -> Layout {
-        UserDefaults.standard.data(forKey: "layout").flatMap { try? JSONDecoder().decode(Layout.self, from: $0) } ?? Layout()
+        guard var l = UserDefaults.standard.data(forKey: "layout").flatMap({ try? JSONDecoder().decode(Layout.self, from: $0) }),
+              l.rows > 0, l.cols > 0, l.cells.count == l.rows * l.cols else { return Layout() }
+        l.trim() // grids saved when the size was set by hand can have empty edges
+        return l
     }
 
     func save() { UserDefaults.standard.set(try? JSONEncoder().encode(self), forKey: "layout") }
@@ -109,7 +131,7 @@ struct Layout: Codable, Equatable {
 /// Run with `SpaceGrid --self-test`.
 func layoutSelfTest() {
     let a = Cell(uuid: "a", label: "A"), b = Cell(uuid: "b", label: "B"), c = Cell(uuid: "c", label: "Code")
-    var g = Layout()
+    var g = Layout(rows: 3, cols: 3, cells: Array(repeating: nil, count: 9))
     // a b .
     // . c .
     // . . .
@@ -128,15 +150,26 @@ func layoutSelfTest() {
     precondition(g.neighbor(of: 1, .upRight, live: live) == nil, "diagonal off the edge")
 
     var swap = g
-    swap.place(a, at: 4)
-    precondition(swap.cells[4] == a && swap.cells[0] == c, "cell to cell swaps")
+    swap.place(a, row: 1, col: 1)
+    precondition(swap.cells == [c, b, nil, a] && swap.cols == 2, "cell to cell swaps, empty edges go away")
+    let d = Cell(uuid: "d", label: "D")
     var fromTray = g
-    fromTray.place(Cell(uuid: "d", label: "D"), at: 1)
-    precondition(fromTray.cells[1]?.uuid == "d" && fromTray.index(of: "b") == nil, "occupant goes back to tray")
+    fromTray.place(d, row: 0, col: 1)
+    precondition(fromTray.cells[1] == d && fromTray.index(of: "b") == nil, "occupant goes back to tray")
 
-    var resized = g
-    resized.resize(rows: 2, cols: 2)
-    precondition(resized.cells == [a, b, nil, c])
+    var grow = Layout()
+    grow.place(a, row: 0, col: 0)
+    precondition(grow == Layout(rows: 1, cols: 1, cells: [a]), "first Space fills the single cell")
+    grow.place(b, row: 0, col: 1)
+    precondition(grow == Layout(rows: 1, cols: 2, cells: [a, b]), "grows right")
+    grow.place(c, row: -1, col: -1)
+    precondition(grow == Layout(rows: 2, cols: 3, cells: [c, nil, nil, nil, a, b]), "grows up and left at a corner")
+    grow.place(c, row: 2, col: 2)
+    precondition(grow == Layout(rows: 2, cols: 2, cells: [a, b, nil, c]), "leaving an edge shrinks it")
+    grow.remove("a"); grow.remove("b"); grow.remove("c")
+    precondition(grow == Layout(), "back to one empty cell")
+    let full = Layout(rows: 1, cols: 5, cells: [a, b, c, d, a])
+    precondition(!full.canPlace(row: 0, col: 5) && !full.canPlace(row: 0, col: -1) && full.canPlace(row: 1, col: 0), "at most 5 wide")
 
     var reopened = g
     reopened.sync(with: [Space(id: 1, uuid: "a", fullscreen: false, label: "A", detail: ""),

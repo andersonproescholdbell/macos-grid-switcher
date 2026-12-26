@@ -1,11 +1,18 @@
 import AppKit
 
+/// An app with windows on a desktop.
+struct App: Hashable {
+    let pid: pid_t
+    let name: String
+}
+
 struct Space: Identifiable, Equatable {
     let id: UInt64
     let uuid: String
     let fullscreen: Bool
     let label: String  // app name for fullscreen Spaces, "Desktop N" otherwise
     let detail: String // window title, or the apps on a desktop
+    var apps: [App] = [] // on a desktop, biggest window first; empty for fullscreen Spaces
 
     /// Label of a fullscreen Space whose window isn't listed (yet).
     static let unnamed = "Fullscreen"
@@ -14,12 +21,15 @@ struct Space: Identifiable, Equatable {
 /// A window that is showing on some Space (not minimized, hidden or closed).
 struct Win {
     let id: UInt32
+    let pid: pid_t
     let owner: String
     let title: String
     let layer: Int    // 0 for app windows, negative for desktop icons and wallpaper
     let frame: CGRect // global, top-left origin
 
     var area: CGFloat { frame.width * frame.height }
+    /// Big enough to be a window the user knows about, not a helper.
+    var isMain: Bool { layer == 0 && frame.width > 200 && frame.height > 150 }
 }
 
 /// The main display's Spaces in Mission Control order, plus instant switching between them.
@@ -54,15 +64,15 @@ final class SpaceTracker {
             let showing = windowIDs(on: id).compactMap { byID[$0] }
             windows[id] = showing
             let wins = showing
-                .filter { $0.layer == 0 && $0.frame.width > 200 && $0.frame.height > 150 }
+                .filter(\.isMain)
                 .sorted { $0.area > $1.area }
             if (s["type"] as? Int) == 4 {
                 return Space(id: id, uuid: uuid, fullscreen: true, label: wins.first?.owner ?? Space.unnamed, detail: wins.first?.title ?? "")
             }
             desktopNumber += 1
-            var apps: [String] = []
-            for w in wins where !apps.contains(w.owner) { apps.append(w.owner) }
-            return Space(id: id, uuid: uuid, fullscreen: false, label: "Desktop \(desktopNumber)", detail: apps.joined(separator: ", "))
+            var apps: [App] = []
+            for w in wins where !apps.contains(where: { $0.pid == w.pid }) { apps.append(App(pid: w.pid, name: w.owner)) }
+            return Space(id: id, uuid: uuid, fullscreen: false, label: "Desktop \(desktopNumber)", detail: apps.map(\.name).joined(separator: ", "), apps: apps)
         }
     }
 
@@ -77,16 +87,20 @@ final class SpaceTracker {
         return abs(to - from)
     }
 
+    /// Forget where `jump` sent us, once the real Space is known.
+    func settle() { predicted = nil }
+
     private func allWindows() -> [UInt32: Win] {
         let infos = CGWindowListCopyWindowInfo(.optionAll, kCGNullWindowID) as? [[String: Any]] ?? []
         var out: [UInt32: Win] = [:]
         for w in infos {
             guard let layer = w[kCGWindowLayer as String] as? Int, layer <= 0,
                   let id = w[kCGWindowNumber as String] as? UInt32,
+                  let pid = w[kCGWindowOwnerPID as String] as? pid_t,
                   let owner = w[kCGWindowOwnerName as String] as? String,
                   let bounds = w[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds), frame.width >= 100, frame.height >= 100 else { continue }
-            out[id] = Win(id: id, owner: owner, title: w[kCGWindowName as String] as? String ?? "", layer: layer, frame: frame)
+            out[id] = Win(id: id, pid: pid, owner: owner, title: w[kCGWindowName as String] as? String ?? "", layer: layer, frame: frame)
         }
         return out
     }

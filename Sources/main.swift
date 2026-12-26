@@ -30,6 +30,13 @@ final class Controller: ObservableObject {
     private let overlay = Overlay()
     private var retries = 0
     private var closedAt: [String: Date] = [:] // fullscreen Spaces that just closed
+    /// Why the last app move failed, shown in the editor.
+    @Published var moveError: String?
+    /// The app being moved right now.
+    @Published private(set) var moving: String?
+    /// Keep the editor in view, and out of the way of the mouse, while an app moves.
+    var pinEditor: () -> Void = {}
+    var unpinEditor: () -> Void = {}
     /// Closes the editor and gives focus back, before jumping from it.
     var dismissEditor: () -> Void = {}
 
@@ -129,6 +136,54 @@ final class Controller: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [self] in go(to: space) }
     }
 
+    /// Moves one app's windows from a desktop to another, then comes back. The editor stays open.
+    func move(_ app: App, from source: Space, to target: Space) {
+        guard mode == .active, moving == nil, !source.fullscreen, !target.fullscreen, source.id != target.id,
+              let a = spaces.firstIndex(of: source), let b = spaces.firstIndex(of: target), let start = tracker.current else { return }
+        let ids = (tracker.windows[source.id] ?? []).filter { $0.pid == app.pid && $0.isMain }.map(\.id)
+        let path = (a < b ? Array(spaces[a...b]) : spaces[b...a].reversed()).map(\.id)
+        moving = app.name
+        moveError = nil
+        pinEditor()
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.15) { [self] in
+            var failure: Error?
+            // macOS ignores a swipe sent while the drop that started this is still finishing, so try again if nothing happens.
+            func visit(_ s: Space) -> Bool {
+                for _ in 0..<5 {
+                    DispatchQueue.main.sync {
+                        tracker.settle()
+                        gestures.expectSynthetic(steps: tracker.jump(to: s))
+                    }
+                    if Mover.waitUntilActive(s.id, timeout: 0.5) { usleep(150_000); return true }
+                }
+                return false
+            }
+            for id in ids.reversed() where failure == nil { // back to front, so the front window ends up in front
+                do {
+                    guard visit(source) else {
+                        NSLog("SpaceGrid move: could not reach the source %llu, on %llu", source.id, CGSGetActiveSpace(CGSMainConnectionID()))
+                        throw Mover.Failure.noSwitch
+                    }
+                    try Mover.carry(window: id, pid: app.pid, path: path, right: a < b)
+                } catch { failure = error }
+            }
+            _ = visit(start)
+            DispatchQueue.main.async { [self] in
+                tracker.settle()
+                moving = nil
+                refresh()
+                let there = Set((tracker.windows[target.id] ?? []).map(\.id))
+                NSLog("SpaceGrid move %@: windows %@, on target %@, failure %@", app.name, "\(ids)", "\(there.intersection(ids))", "\(String(describing: failure))")
+                if failure as? Mover.Failure == .noSwitch {
+                    moveError = "Couldn't switch desktops. Turn on \"Move left/right a space\" (Ctrl+arrow) in Keyboard Shortcuts > Mission Control."
+                } else if failure != nil || !there.isSuperset(of: ids) {
+                    moveError = "Couldn't move every \(app.name) window to \(target.label)."
+                }
+                unpinEditor()
+            }
+        }
+    }
+
     private func go(to target: Space) {
         gestures.expectSynthetic(steps: tracker.jump(to: target))
         currentUUID = target.uuid
@@ -137,11 +192,13 @@ final class Controller: ObservableObject {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let controller = Controller()
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var window: NSWindow?
+    private var clickMonitor: Any? // set while the editor is open after an app move
+    private var unpin: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -153,11 +210,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = hosting
         // The developer check launches in the background, where a transient popover closes at once.
         popover.behavior = CommandLine.arguments.contains("--open-editor") ? .applicationDefined : .transient
+        popover.delegate = self
         controller.dismissEditor = { [unowned self] in
             popover.close()
             window?.orderOut(nil)
             NSApp.hide(nil)
         }
+        controller.pinEditor = { [unowned self] in pinEditor() }
+        controller.unpinEditor = { [unowned self] in unpinEditor() }
         controller.start()
         if CommandLine.arguments.contains("--open-editor") { // developer check
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.showEditor() }
@@ -168,6 +228,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showEditor()
         return false
+    }
+
+    /// During an app move the editor stays in view on every Space, above the windows being moved, and lets the mouse through:
+    /// it may cover the title bar the move has to grab.
+    private func pinEditor() {
+        guard let w = popover.isShown ? popover.contentViewController?.view.window : window, w.isVisible else { return }
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) } // left from an earlier move; it would catch our own clicks
+        clickMonitor = nil
+        let (spaces, level) = (w.collectionBehavior, w.level)
+        popover.behavior = .applicationDefined
+        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        w.level = max(level, .floating)
+        w.ignoresMouseEvents = true
+        unpin = { [unowned self] in
+            w.collectionBehavior = spaces
+            w.level = level
+            w.ignoresMouseEvents = false
+            guard w.isVisible else { return } // closed meanwhile
+            w.orderFrontRegardless()
+            // We're in the background now, where a transient popover would close at once, so close it on a click elsewhere.
+            if popover.isShown {
+                clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [unowned self] _ in popover.close() }
+            }
+        }
+    }
+
+    private func unpinEditor() {
+        unpin?()
+        unpin = nil
+        controller.refreshEditor()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        popover.behavior = .transient
     }
 
     /// The popover under the menu bar icon, or a window when macOS hides the icon (no room beside the notch).
